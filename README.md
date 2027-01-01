@@ -34,7 +34,7 @@ Navegador -> https://asrus.app/spotify/<rota>
 | `BASE_URL` | `https://asrus.app/spotify` (sem barra final) |
 | `DATABASE_URL` | Injetada automaticamente ao conectar o Neon pela aba **Storage** |
 | `FILA_SECRET` | Segredo compartilhado com quem chama `POST /api/fila/:commandId`. Sem ele, a rota nega tudo — ela **modifica** o player. |
-| `SR_SECRET` | Segredo dos comandos de chat: `!sr` (`GET /sr/:commandId`), `!volume` (`GET /volume/:commandId`), `!skip` (`GET /skip/:commandId`) e `!back` (`GET /back/:commandId`). Separado do `FILA_SECRET` de propósito: este viaja na URL do comando do bot. Sem ele, as rotas negam tudo. |
+| `SR_SECRET` | Segredo dos comandos de chat: `!sr` (`GET /sr/:commandId`), `!volume` (`GET /volume/:commandId`), `!skip`, `!back`, `!pause`, `!play` e `!tocar`. Separado do `FILA_SECRET` de propósito: este viaja na URL do comando do bot. Sem ele, as rotas negam tudo. |
 | `PEDIDOS_USER` / `PEDIDOS_PASS` | Basic Auth da página `/pedidos`. Sem os dois, ela nega tudo — mostra e-mail de quem pediu acesso. |
 | `LIMITE_CONTAS` | Quantas contas o Development Mode aceita (padrão 5). Só alimenta o contador do painel — quem manda é o dashboard. |
 
@@ -238,6 +238,25 @@ mesma recomendação do `!skip`: restrinja a moderadores no bot.
 - **Nightbot** — `$(urlfetch https://asrus.app/spotify/back/<command_id>?k=<SR_SECRET>)`
 
 O nome só aparece na resposta quando o Spotify já confirmou a troca de faixa.
+
+## Comandos do player
+
+| Comando | Rota | Segredo | O que faz |
+|---|---|---|---|
+| `!fila` | `GET /fila/:commandId` | não | até 5 próximas músicas |
+| `!proxima` | `GET /proxima/:commandId` | não | só a próxima |
+| `!playlist` | `GET /playlist/:commandId` | não | link da playlist que está tocando |
+| `!pause` | `GET /pause/:commandId?k=` | `SR_SECRET` | pausa |
+| `!play` | `GET /play/:commandId?k=` | `SR_SECRET` | retoma |
+| `!tocar` | `GET /tocar/:commandId?k=&q=` | `SR_SECRET` | toca na hora, sem passar pela fila |
+
+Os três primeiros só leem, como o `/musica`, e por isso dispensam o segredo.
+Restrinja os três últimos a moderadores no bot.
+
+O `!tocar` manda as próximas da fila atrás da música pedida: tocar uma faixa
+solta faz o Spotify abandonar a playlist, e o som pararia quando ela acabasse. A
+consequência é que, depois dele, o Spotify deixa de ver uma "playlist atual" — o
+`!playlist` responde isso até alguém abrir uma de novo.
 
 ## Pedido de acesso (Development Mode)
 

@@ -44,6 +44,15 @@ const {
   linhaDoBack,
   explicaErroDoBack,
 } = require("./skip");
+const {
+  rotulo,
+  linhaDaListaDaFila,
+  linhaDaProxima,
+  linhaDaPlaylist,
+  urisParaTocar,
+  pedidoVazio,
+  explicaErroDoPlayer,
+} = require("./player");
 
 // ─── Formato padrao do comando ────────────────────────────────────────────────
 const DEFAULT_FORMAT = "Tocando agora: {nome} - {artista} | {link}";
@@ -338,6 +347,7 @@ function autenticaAntesDoBanco(caminho) {
     caminho.startsWith("/volume/") ||
     caminho.startsWith("/skip/") ||
     caminho.startsWith("/back/") ||
+    /^\/(fila|proxima|playlist|pause|play|tocar)\//.test(caminho) ||
     caminho.startsWith("/pedidos")
   );
 }
@@ -1544,6 +1554,121 @@ app.get("/back/:commandId", async (req, res) => {
   }
 
   return res.send(await voltaMusica(user));
+});
+
+// ─── Comandos do player: !fila, !proxima, !playlist, !pause, !play, !tocar ───
+//
+// Texto puro e sempre 200, como os outros comandos de chat. Os três primeiros
+// só LEEM, então não pedem segredo — igual ao /musica. Os outros mexem no
+// player e usam o mesmo SR_SECRET do !skip.
+
+const PLAYER = "https://api.spotify.com/v1/me/player";
+
+function comToken(t, params) {
+  return { params, headers: { Authorization: `Bearer ${t}` } };
+}
+
+const leFila = (t) => axios.get(`${PLAYER}/queue`, comToken(t)).then((r) => r.data);
+// 204 sem corpo = Spotify fechado: vira null.
+const lePlayer = (t) => axios.get(PLAYER, comToken(t)).then((r) => r.data || null);
+
+/** Registra a rota com as guardas comuns; `fn` devolve a linha do chat. */
+function comandoDoPlayer(comando, { acao, segredo }, fn) {
+  app.get(`/${comando}/:commandId`, async (req, res) => {
+    res.type("text/plain; charset=utf-8");
+    res.set("Cache-Control", "no-store");
+
+    if (segredo && !segredoDoSrConfere(req.query.k)) {
+      return res.send(`Comando não configurado. O streamer precisa conferir o link do !${comando}.`);
+    }
+    if (comando === "tocar" && pedidoVazio(req.query.q)) {
+      return res.send("Diga o nome da música: !tocar nome da música (ou cole o link do Spotify).");
+    }
+
+    let user;
+    try {
+      await ensureDB(); // esta rota pula o middleware do banco: ver autenticaAntesDoBanco
+      user = await getUserByCommandId(req.params.commandId);
+    } catch {
+      return res.send("Banco indisponível. Tente daqui a pouco.");
+    }
+    if (!user || !user.access_token) {
+      return res.send("Não achei essa conta do Spotify. O streamer precisa autorizar em asrus.app/spotify.");
+    }
+
+    try {
+      return res.send(await fn(user, req));
+    } catch (err) {
+      const status = err.response?.status || 0;
+      const msgDoSpotify =
+        err.response?.data?.error?.message || err.response?.data?.error || err.message;
+      console.error(`Falha no !${comando}:`, status, msgDoSpotify);
+      return res.send(explicaErroDoPlayer(acao, status, msgDoSpotify));
+    }
+  });
+}
+
+comandoDoPlayer("fila", { acao: "ler" }, async (user) =>
+  linhaDaListaDaFila(await comTokenValido(user, leFila))
+);
+
+comandoDoPlayer("proxima", { acao: "ler" }, async (user) =>
+  linhaDaProxima(await comTokenValido(user, leFila))
+);
+
+comandoDoPlayer("playlist", { acao: "ler" }, (user) =>
+  comTokenValido(user, async (t) => {
+    const p = await lePlayer(t);
+    const id = p?.context?.type === "playlist" ? p.context.uri?.split(":").pop() : null;
+    // O nome é enfeite: playlist privada ou feita pelo Spotify pode recusar a
+    // leitura, e o link sozinho já responde ao comando.
+    const nome = id
+      ? await axios
+          .get(`https://api.spotify.com/v1/playlists/${id}`, comToken(t, { fields: "name" }))
+          .then((r) => r.data?.name, () => null)
+      : null;
+    return linhaDaPlaylist(Boolean(p?.is_playing), p?.context, nome);
+  })
+);
+
+// Pausar o que já está pausado (e o contrário) é recusado pelo Spotify como
+// "Restriction violated". Olhar o estado antes troca a recusa pela explicação.
+comandoDoPlayer("pause", { acao: "pause", segredo: true }, (user) =>
+  comTokenValido(user, async (t) => {
+    const p = await lePlayer(t);
+    if (p && !p.is_playing) return "A música já está pausada.";
+    await axios.put(`${PLAYER}/pause`, null, comToken(t));
+    return "Música pausada.";
+  })
+);
+
+comandoDoPlayer("play", { acao: "play", segredo: true }, (user) =>
+  comTokenValido(user, async (t) => {
+    const p = await lePlayer(t);
+    if (p?.is_playing) return "A música já está tocando.";
+    await axios.put(`${PLAYER}/play`, null, comToken(t));
+    return p?.item ? `Tocando: ${rotulo(p.item)}` : "Música retomada.";
+  })
+);
+
+comandoDoPlayer("tocar", { acao: "tocar", segredo: true }, async (user, req) => {
+  const pedido = interpretaPedido(req.query.q);
+  if (pedido.erro) return pedido.erro;
+
+  return comTokenValido(user, async (t) => {
+    const faixa =
+      pedido.tipo === "faixa" ? await leFaixa(t, pedido.id) : await buscaFaixa(t, pedido.termo);
+    if (!faixa?.uri) {
+      return "Não achei essa música no Spotify. Tente o nome com o artista, ou cole o link.";
+    }
+    // Sem a fila ainda dá para tocar a pedida; só não há o que pôr atrás dela.
+    const fila = await leFila(t).catch((err) => {
+      if (err.response?.status === 401) throw err;
+      return null;
+    });
+    await axios.put(`${PLAYER}/play`, { uris: urisParaTocar(faixa.uri, fila) }, comToken(t));
+    return `Tocando agora: ${rotulo(faixa)}`;
+  });
 });
 
 // ─── Pedido de acesso (Development Mode do Spotify) ───────────────────────────
