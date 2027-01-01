@@ -53,6 +53,7 @@ const {
   pedidoVazio,
   explicaErroDoPlayer,
 } = require("./player");
+const { HORAS_DO_PEDIDO, limpaApelido, linhaDeQuemPediu } = require("./quempediu");
 
 // ─── Formato padrao do comando ────────────────────────────────────────────────
 const DEFAULT_FORMAT = "Tocando agora: {nome} - {artista} | {link}";
@@ -183,6 +184,20 @@ async function initDB() {
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS spotify_pedidos_email_idx ON spotify_pedidos (email)
   `;
+
+  // Quem pediu cada música, para o !quempediu. Nada a ver com spotify_pedidos,
+  // que são pedidos de ACESSO. As linhas somem em HORAS_DO_PEDIDO.
+  await sql`
+    CREATE TABLE IF NOT EXISTS spotify_quem_pediu (
+      id         SERIAL PRIMARY KEY,
+      command_id TEXT NOT NULL,
+      uri        TEXT NOT NULL,
+      nome       TEXT,
+      artista    TEXT,
+      quem       TEXT NOT NULL,
+      criado_em  TIMESTAMP DEFAULT NOW()
+    )
+  `;
 }
 
 // Lazy init: uma promise cacheada em escopo de modulo roda o CREATE TABLE na
@@ -220,6 +235,40 @@ async function saveUser(spotifyId, commandId, accessToken, refreshToken) {
 
 async function updateAccessToken(spotifyId, accessToken) {
   await sql`UPDATE spotify_users SET access_token = ${accessToken} WHERE spotify_id = ${spotifyId}`;
+}
+
+/**
+ * Anota quem pediu. Nunca lança: a música já entrou, e falhar aqui não pode
+ * virar "não deu" no chat — nem estornar os pontos de um resgate que deu certo.
+ */
+async function anotaQuemPediu(commandId, faixa, quemBruto) {
+  const quem = limpaApelido(quemBruto);
+  if (!quem) return;
+  const artista = (faixa.artists || []).map((a) => a.name).join(", ");
+  try {
+    await sql`DELETE FROM spotify_quem_pediu WHERE criado_em < NOW() - ${HORAS_DO_PEDIDO} * INTERVAL '1 hour'`;
+    await sql`
+      INSERT INTO spotify_quem_pediu (command_id, uri, nome, artista, quem)
+      VALUES (${commandId}, ${faixa.uri}, ${faixa.name}, ${artista}, ${quem})
+    `;
+  } catch (err) {
+    console.error("Falha ao anotar quem pediu:", err.message);
+  }
+}
+
+/**
+ * Por uri OU por nome e artista: o Spotify troca a faixa por outra edição dela
+ * quando a pedida não está disponível no país, e a uri que toca não é a pedida.
+ */
+async function quemPediu(commandId, item) {
+  const artista = (item.artists || []).map((a) => a.name).join(", ");
+  return sql`
+    SELECT quem FROM spotify_quem_pediu
+    WHERE command_id = ${commandId}
+      AND criado_em >= NOW() - ${HORAS_DO_PEDIDO} * INTERVAL '1 hour'
+      AND (uri = ${item.uri} OR (nome = ${item.name} AND artista = ${artista}))
+    ORDER BY criado_em
+  `;
 }
 
 async function saveFormat(commandId, format) {
@@ -347,7 +396,7 @@ function autenticaAntesDoBanco(caminho) {
     caminho.startsWith("/volume/") ||
     caminho.startsWith("/skip/") ||
     caminho.startsWith("/back/") ||
-    /^\/(fila|proxima|playlist|pause|play|tocar)\//.test(caminho) ||
+    /^\/(fila|proxima|playlist|quempediu|pause|play|tocar)\//.test(caminho) ||
     caminho.startsWith("/pedidos")
   );
 }
@@ -1017,7 +1066,7 @@ const LEGAL = {
   privacy: {
     pt: {
       title: "Política de Privacidade",
-      updated: "Última atualização: 26 de maio de 2026",
+      updated: "Última atualização: 1 de janeiro de 2027",
       sections: [
         { h: "1. Resumo", p: "Levamos sua privacidade a sério. Coletamos apenas o mínimo necessário para o comando funcionar. Não vendemos seus dados, não rastreamos você para anúncios e não compartilhamos suas informações com terceiros." },
         { h: "2. O que coletamos", p: `Quando você autoriza o serviço, guardamos no nosso banco de dados:
@@ -1026,6 +1075,7 @@ const LEGAL = {
             <li><strong>access_token e refresh_token</strong> — usados para consultar a música atual via API do Spotify.</li>
             <li><strong>Um identificador aleatório (command_id)</strong> — usado na URL do seu comando.</li>
             <li><strong>O formato escolhido</strong> — texto que define como o comando aparece na sua live.</li>
+            <li><strong>O apelido na Twitch de quem pede uma música</strong> — junto com a música pedida, para o comando que diz quem pediu. Para de ser usado após 12 horas e é apagado no pedido seguinte.</li>
           </ul>
           Não coletamos seu e-mail, senha, dados financeiros nem qualquer informação pessoal além do necessário.` },
         { h: "3. O que NÃO coletamos", p: "Não acessamos suas playlists, biblioteca, histórico de músicas, dados de cartão, e-mail ou contatos. Os escopos solicitados ao Spotify se limitam a <code>user-read-currently-playing</code>, <code>user-read-playback-state</code> e <code>user-modify-playback-state</code> — a música atualmente tocando e a adição de músicas à fila." },
@@ -1040,7 +1090,7 @@ const LEGAL = {
     },
     en: {
       title: "Privacy Policy",
-      updated: "Last updated: May 26, 2026",
+      updated: "Last updated: January 1, 2027",
       sections: [
         { h: "1. Summary", p: "We take your privacy seriously. We collect only the minimum needed for the command to work. We do not sell your data, we do not track you for ads, and we do not share your information with third parties." },
         { h: "2. What we collect", p: `When you authorize the service, we store in our database:
@@ -1048,6 +1098,7 @@ const LEGAL = {
             <li><strong>Your Spotify user ID</strong> — public identifier of your account.</li>
             <li><strong>access_token and refresh_token</strong> — used to query the currently playing song via the Spotify API.</li>
             <li><strong>A random identifier (command_id)</strong> — used in your command URL.</li>
+            <li><strong>The Twitch nickname of whoever requests a song</strong> — along with the requested song, for the command that says who asked for it. It stops being used after 12 hours and is deleted on the next request.</li>
             <li><strong>The format you chose</strong> — text that defines how the command appears in your stream.</li>
           </ul>
           We do not collect your email, password, financial data or any other personal information.` },
@@ -1179,6 +1230,7 @@ async function enfileira(token, pedido) {
 
   return {
     achou: true,
+    faixa,
     nome: faixa.name,
     artista: (faixa.artists || []).map((a) => a.name).join(", "),
     link: faixa.external_urls?.spotify || `https://open.spotify.com/track/${faixa.id}`,
@@ -1192,7 +1244,7 @@ async function enfileira(token, pedido) {
  * segredo no header) e o GET /sr (comando de chat, segredo na URL). A decisão
  * de o que dizer a quem pediu é a mesma nos dois — só muda o invólucro.
  */
-async function enfileiraPedido(user, pedidoBruto) {
+async function enfileiraPedido(user, pedidoBruto, quem) {
   const pedido = interpretaPedido(pedidoBruto);
   if (pedido.erro) {
     return { ok: false, status: 422, motivo: "pedido_invalido", mensagem: pedido.erro };
@@ -1216,6 +1268,8 @@ async function enfileiraPedido(user, pedidoBruto) {
         mensagem: "Não achei essa música no Spotify. Tente o nome com o artista, ou cole o link.",
       };
     }
+
+    await anotaQuemPediu(user.command_id, r.faixa, quem);
 
     return {
       ok: true,
@@ -1272,7 +1326,7 @@ app.post("/api/fila/:commandId", async (req, res) => {
     });
   }
 
-  const r = await enfileiraPedido(user, req.body?.pedido);
+  const r = await enfileiraPedido(user, req.body?.pedido, req.body?.quem);
   if (!r.ok) {
     const { status, ...corpo } = r;
     return res.status(status).json(corpo);
@@ -1320,7 +1374,7 @@ app.get("/sr/:commandId", async (req, res) => {
     return res.send("Não achei essa conta do Spotify. O streamer precisa autorizar em asrus.app/spotify.");
   }
 
-  const r = await enfileiraPedido(user, pedido);
+  const r = await enfileiraPedido(user, pedido, req.query.u);
   return res.send(r.ok ? r.texto : r.mensagem);
 });
 
@@ -1631,6 +1685,12 @@ comandoDoPlayer("playlist", { acao: "ler" }, (user) =>
   })
 );
 
+comandoDoPlayer("quempediu", { acao: "ler" }, async (user) => {
+  const p = await comTokenValido(user, lePlayer);
+  const item = p?.is_playing ? p.item : null;
+  return linhaDeQuemPediu(item, item ? await quemPediu(user.command_id, item) : []);
+});
+
 // Pausar o que já está pausado (e o contrário) é recusado pelo Spotify como
 // "Restriction violated". Olhar o estado antes troca a recusa pela explicação.
 comandoDoPlayer("pause", { acao: "pause", segredo: true }, (user) =>
@@ -1667,6 +1727,7 @@ comandoDoPlayer("tocar", { acao: "tocar", segredo: true }, async (user, req) => 
       return null;
     });
     await axios.put(`${PLAYER}/play`, { uris: urisParaTocar(faixa.uri, fila) }, comToken(t));
+    await anotaQuemPediu(user.command_id, faixa, req.query.u);
     return `Tocando agora: ${rotulo(faixa)}`;
   });
 });

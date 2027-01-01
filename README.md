@@ -129,9 +129,9 @@ mandou, porque a requisição chega do servidor do bot e não do espectador.
 Configuração no bot (o `<command_id>` é o mesmo do `/musica`):
 
 - **StreamElements** — resposta do comando `!sr`:
-  `${customapi.https://asrus.app/spotify/sr/<command_id>?k=<SR_SECRET>&q=${queryescape ${1:}}}`
+  `${customapi.https://asrus.app/spotify/sr/<command_id>?k=<SR_SECRET>&u=${user}&q=${queryescape ${1:}}}`
 - **Nightbot** — resposta do comando `!sr`:
-  `$(urlfetch https://asrus.app/spotify/sr/<command_id>?k=<SR_SECRET>&q=$(querystring))`
+  `$(urlfetch https://asrus.app/spotify/sr/<command_id>?k=<SR_SECRET>&u=$(user)&q=$(querystring))`
 
 O `queryescape`/`querystring` é obrigatório: sem ele, um pedido com espaço ou
 acento chega cortado.
@@ -246,17 +246,28 @@ O nome só aparece na resposta quando o Spotify já confirmou a troca de faixa.
 | `!fila` | `GET /fila/:commandId` | não | até 5 próximas músicas |
 | `!proxima` | `GET /proxima/:commandId` | não | só a próxima |
 | `!playlist` | `GET /playlist/:commandId` | não | link da playlist que está tocando |
+| `!quempediu` | `GET /quempediu/:commandId` | não | quem pediu a música atual |
 | `!pause` | `GET /pause/:commandId?k=` | `SR_SECRET` | pausa |
 | `!play` | `GET /play/:commandId?k=` | `SR_SECRET` | retoma |
 | `!tocar` | `GET /tocar/:commandId?k=&q=` | `SR_SECRET` | toca na hora, sem passar pela fila |
 
-Os três primeiros só leem, como o `/musica`, e por isso dispensam o segredo.
+Os quatro primeiros só leem, como o `/musica`, e por isso dispensam o segredo.
 Restrinja os três últimos a moderadores no bot.
 
 O `!tocar` manda as próximas da fila atrás da música pedida: tocar uma faixa
 solta faz o Spotify abandonar a playlist, e o som pararia quando ela acabasse. A
 consequência é que, depois dele, o Spotify deixa de ver uma "playlist atual" — o
 `!playlist` responde isso até alguém abrir uma de novo.
+
+### Quem pediu
+
+O `!quempediu` só sabe o que os pedidos contaram. Cada porta manda o apelido:
+
+- `!sr` e `!tocar`: `&u=${user}` na URL do comando, **antes** do `&q=`
+- resgate de pontos: o campo `quem` no corpo do `POST /api/fila`
+
+Sem o apelido o pedido funciona igual, só não fica registrado. Cada registro vale
+por 12 horas e é apagado no primeiro pedido depois disso.
 
 ## Pedido de acesso (Development Mode)
 
