@@ -34,7 +34,7 @@ Navegador -> https://asrus.app/spotify/<rota>
 | `BASE_URL` | `https://asrus.app/spotify` (sem barra final) |
 | `DATABASE_URL` | Injetada automaticamente ao conectar o Neon pela aba **Storage** |
 | `FILA_SECRET` | Segredo compartilhado com quem chama `POST /api/fila/:commandId`. Sem ele, a rota nega tudo — ela **modifica** o player. |
-| `SR_SECRET` | Segredo dos comandos de chat: `!sr` (`GET /sr/:commandId`) e `!volume` (`GET /volume/:commandId`). Separado do `FILA_SECRET` de propósito: este viaja na URL do comando do bot. Sem ele, as rotas negam tudo. |
+| `SR_SECRET` | Segredo dos comandos de chat: `!sr` (`GET /sr/:commandId`), `!volume` (`GET /volume/:commandId`) e `!skip` (`GET /skip/:commandId`). Separado do `FILA_SECRET` de propósito: este viaja na URL do comando do bot. Sem ele, as rotas negam tudo. |
 | `PEDIDOS_USER` / `PEDIDOS_PASS` | Basic Auth da página `/pedidos`. Sem os dois, ela nega tudo — mostra e-mail de quem pediu acesso. |
 | `LIMITE_CONTAS` | Quantas contas o Development Mode aceita (padrão 5). Só alimenta o contador do painel — quem manda é o dashboard. |
 
@@ -215,6 +215,19 @@ conferir a assinatura, que está certa.
 
 O escopo necessário (`user-modify-playback-state`) já é pedido desde a fila,
 então quem autorizou para o `!sr` não precisa reautorizar.
+
+## Comando `!skip` (`GET /skip/:commandId`)
+
+Pula para a próxima música e diz o que saiu e o que entrou. Usa o **mesmo
+`SR_SECRET`** do `!sr` e do `!volume`, e a mesma permissão do Spotify — quem já
+usa a fila não precisa reautorizar.
+
+- **StreamElements** — `$(customapi.https://asrus.app/spotify/skip/<command_id>?k=<SR_SECRET>)`
+- **Nightbot** — `$(urlfetch https://asrus.app/spotify/skip/<command_id>?k=<SR_SECRET>)`
+
+**Restrinja a moderadores no bot.** A rota não sabe quem digitou, e sem isso
+qualquer pessoa do chat pula a música dos outros. Quem tiver o link do `!sr`
+também consegue pular: o segredo é o mesmo.
 
 ## Pedido de acesso (Development Mode)
 

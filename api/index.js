@@ -38,6 +38,7 @@ const {
   linhaDoVolume,
   linhaDoVolumeAtual,
 } = require("./volume");
+const { linhaDoSkip, explicaErroDoSkip } = require("./skip");
 
 // ─── Formato padrao do comando ────────────────────────────────────────────────
 const DEFAULT_FORMAT = "Tocando agora: {nome} - {artista} | {link}";
@@ -330,6 +331,7 @@ function autenticaAntesDoBanco(caminho) {
     caminho.startsWith("/api/fila/") ||
     caminho.startsWith("/sr/") ||
     caminho.startsWith("/volume/") ||
+    caminho.startsWith("/skip/") ||
     caminho.startsWith("/pedidos")
   );
 }
@@ -1422,6 +1424,65 @@ app.get("/volume/:commandId", async (req, res) => {
 
   const r = await ajustaVolume(user, pedido);
   return res.send(r.ok ? r.texto : r.mensagem);
+});
+
+// ─── Comando !skip ───────────────────────────────────────────────────────────
+//
+// Pula para a próxima música. Mesmo SR_SECRET e mesmas regras do !sr e do
+// !volume: texto puro, sempre 200, e quem pode usar é decisão do bot.
+
+async function pulaMusica(user) {
+  // Os nomes são lidos ANTES de pular: logo depois, o Spotify ainda devolve a
+  // faixa antiga por um instante, e o chat anunciaria a música errada. Falhar
+  // aqui não impede o pulo — é só o texto que fica mais curto.
+  let pulada = null;
+  let proxima = null;
+  try {
+    [pulada, proxima] = await comTokenValido(user, (t) =>
+      Promise.all([fetchCurrentTrack(t), fetchQueue(t)])
+    );
+  } catch (err) {
+    console.error("Skip sem ler o player:", err.response?.status || err.message);
+  }
+
+  try {
+    // Só o 401 repete a chamada, e nele o Spotify não executou nada. Repetir
+    // em qualquer outro erro arriscaria pular duas músicas.
+    await comTokenValido(user, (t) =>
+      axios.post("https://api.spotify.com/v1/me/player/next", null, {
+        headers: { Authorization: `Bearer ${t}` },
+      })
+    );
+    return linhaDoSkip(pulada?.nome, proxima);
+  } catch (err) {
+    const status = err.response?.status || 0;
+    const msgDoSpotify =
+      err.response?.data?.error?.message || err.response?.data?.error || err.message;
+    console.error("Falha ao pular:", status, msgDoSpotify);
+    return explicaErroDoSkip(status, msgDoSpotify).mensagem;
+  }
+}
+
+app.get("/skip/:commandId", async (req, res) => {
+  res.type("text/plain; charset=utf-8");
+  res.set("Cache-Control", "no-store");
+
+  if (!segredoDoSrConfere(req.query.k)) {
+    return res.send("Comando não configurado. O streamer precisa conferir o link do !skip.");
+  }
+
+  try {
+    await ensureDB(); // esta rota pula o middleware do banco: ver autenticaAntesDoBanco
+  } catch {
+    return res.send("Banco indisponível. Tente daqui a pouco.");
+  }
+
+  const user = await getUserByCommandId(req.params.commandId);
+  if (!user || !user.access_token) {
+    return res.send("Não achei essa conta do Spotify. O streamer precisa autorizar em asrus.app/spotify.");
+  }
+
+  return res.send(await pulaMusica(user));
 });
 
 // ─── Pedido de acesso (Development Mode do Spotify) ───────────────────────────
