@@ -38,7 +38,12 @@ const {
   linhaDoVolume,
   linhaDoVolumeAtual,
 } = require("./volume");
-const { linhaDoSkip, explicaErroDoSkip } = require("./skip");
+const {
+  linhaDoSkip,
+  explicaErroDoSkip,
+  linhaDoBack,
+  explicaErroDoBack,
+} = require("./skip");
 
 // ─── Formato padrao do comando ────────────────────────────────────────────────
 const DEFAULT_FORMAT = "Tocando agora: {nome} - {artista} | {link}";
@@ -332,6 +337,7 @@ function autenticaAntesDoBanco(caminho) {
     caminho.startsWith("/sr/") ||
     caminho.startsWith("/volume/") ||
     caminho.startsWith("/skip/") ||
+    caminho.startsWith("/back/") ||
     caminho.startsWith("/pedidos")
   );
 }
@@ -1483,6 +1489,61 @@ app.get("/skip/:commandId", async (req, res) => {
   }
 
   return res.send(await pulaMusica(user));
+});
+
+// ─── Comando !back ───────────────────────────────────────────────────────────
+//
+// O inverso do !skip, com o mesmo segredo e as mesmas regras.
+
+const ESPERA_TROCA_MS = 800;
+
+async function voltaMusica(user) {
+  // Ler o player é só para o texto: falhar aqui não impede o comando.
+  const leNome = () =>
+    comTokenValido(user, fetchCurrentTrack).then((f) => f?.nome || null, () => null);
+
+  const antes = await leNome();
+  try {
+    // Como no !skip, só o 401 repete a chamada.
+    await comTokenValido(user, (t) =>
+      axios.post("https://api.spotify.com/v1/me/player/previous", null, {
+        headers: { Authorization: `Bearer ${t}` },
+      })
+    );
+  } catch (err) {
+    const status = err.response?.status || 0;
+    const msgDoSpotify =
+      err.response?.data?.error?.message || err.response?.data?.error || err.message;
+    console.error("Falha ao voltar:", status, msgDoSpotify);
+    return explicaErroDoBack(status, msgDoSpotify).mensagem;
+  }
+
+  // Sem saber o que tocava antes, não há como dizer se a faixa já trocou.
+  if (!antes) return linhaDoBack(null, null);
+  await new Promise((r) => setTimeout(r, ESPERA_TROCA_MS));
+  return linhaDoBack(antes, await leNome());
+}
+
+app.get("/back/:commandId", async (req, res) => {
+  res.type("text/plain; charset=utf-8");
+  res.set("Cache-Control", "no-store");
+
+  if (!segredoDoSrConfere(req.query.k)) {
+    return res.send("Comando não configurado. O streamer precisa conferir o link do !back.");
+  }
+
+  try {
+    await ensureDB(); // esta rota pula o middleware do banco: ver autenticaAntesDoBanco
+  } catch {
+    return res.send("Banco indisponível. Tente daqui a pouco.");
+  }
+
+  const user = await getUserByCommandId(req.params.commandId);
+  if (!user || !user.access_token) {
+    return res.send("Não achei essa conta do Spotify. O streamer precisa autorizar em asrus.app/spotify.");
+  }
+
+  return res.send(await voltaMusica(user));
 });
 
 // ─── Pedido de acesso (Development Mode do Spotify) ───────────────────────────
