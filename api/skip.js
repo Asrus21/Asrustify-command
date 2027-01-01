@@ -1,4 +1,4 @@
-// Lógica pura do comando de pular música: a linha do chat e a tradução da
+// Lógica pura dos comandos de pular e de voltar música: a linha do chat e a tradução da
 // recusa. Separada do index.js pelo mesmo motivo da fila e do volume: aqui dá
 // para exercitá-la sem Express, sem banco e sem Spotify.
 
@@ -44,4 +44,34 @@ function explicaErroDoSkip(status, mensagemDoSpotify) {
   return { motivo: r.motivo, mensagem: MENSAGENS[r.motivo] || r.mensagem };
 }
 
-module.exports = { nomeParaChat, linhaDoSkip, explicaErroDoSkip };
+/**
+ * A linha do !back. `agora` é lido depois de voltar, e o Spotify demora um
+ * instante para trocar: se ainda vier a mesma faixa de antes, o nome fica de
+ * fora em vez de anunciar a música errada.
+ */
+function linhaDoBack(antes, agora) {
+  const para = agora && agora !== antes ? nomeParaChat(agora) : '';
+  return 'Voltei para a música anterior' + (para ? `: ${para}` : '.');
+}
+
+const MENSAGENS_BACK = {
+  sem_dispositivo:
+    'O Spotify do streamer não está tocando em nenhum lugar, então não há para onde voltar.',
+  sem_premium: 'Voltar música exige Spotify Premium na conta do streamer.',
+  restricao:
+    'O Spotify não deixou voltar agora — costuma ser anúncio tocando ou não ter ' +
+    'música anterior.',
+};
+
+function explicaErroDoBack(status, mensagemDoSpotify) {
+  const r = explicaErroDaFila(status, mensagemDoSpotify);
+  return { motivo: r.motivo, mensagem: MENSAGENS_BACK[r.motivo] || r.mensagem };
+}
+
+module.exports = {
+  nomeParaChat,
+  linhaDoSkip,
+  explicaErroDoSkip,
+  linhaDoBack,
+  explicaErroDoBack,
+};

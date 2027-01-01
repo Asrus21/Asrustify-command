@@ -1,5 +1,11 @@
-// Exercita a lógica pura do !skip. Roda com `node test/skip.test.js`.
-const { nomeParaChat, linhaDoSkip, explicaErroDoSkip } = require('../api/skip');
+// Exercita a lógica pura do !skip e do !back. Roda com `node test/skip.test.js`.
+const {
+  nomeParaChat,
+  linhaDoSkip,
+  explicaErroDoSkip,
+  linhaDoBack,
+  explicaErroDoBack,
+} = require('../api/skip');
 
 let ok = 0;
 let falhas = 0;
@@ -37,6 +43,15 @@ for (const [status, msg, motivo] of [
   eq(`${status} ${msg} -> ${motivo}`, r.motivo, motivo);
   eq(`${motivo} não fala de pôr na fila`, /pôr música|recusou a fila|a fila volta/i.test(r.mensagem), false);
 }
+
+// ─── !back ─────────────────────────────────────────────────────────────────
+eq('back diz a faixa nova', linhaDoBack('FLARE', 'Zero'), 'Voltei para a música anterior: Zero');
+eq('back não anuncia a faixa que ainda não trocou', linhaDoBack('FLARE', 'FLARE'), 'Voltei para a música anterior.');
+eq('back sem leitura ainda confirma', linhaDoBack(null, null), 'Voltei para a música anterior.');
+eq('back limpa o nome', linhaDoBack('a', '100% 🔥'), 'Voltei para a música anterior: 100');
+eq('back sem anterior', explicaErroDoBack(403, 'Restriction violated').mensagem.includes('anterior'), true);
+eq('back não fala de pular', /pular/.test(explicaErroDoBack(404, '').mensagem), false);
+eq('back preserva o escopo', explicaErroDoBack(403, 'Insufficient client scope').motivo, 'sem_escopo');
 
 console.log(`\n${ok} asserções passaram, ${falhas} falharam`);
 process.exit(falhas ? 1 : 0);
